@@ -36,18 +36,51 @@ end
 
 -- 发送短信验证码: POST /tools/smscode -> data.smscode_key
 function lg_sms_send()
-	local phone = tostring(luci.http.formvalue("phone") or ""):gsub("%s", "")
+	local phone = tostring(luci.http.formvalue("phone") or "")
+	phone = phone:gsub("%s", "")
 	if not phone:match("^1%d%d%d%d%d%d%d%d%d%d$") then
 		lg_json('{"code":-1,"msg":"手机号格式不正确"}')
 		return
 	end
-	local out = lg_api("/tools/smscode", '{"phone":"' .. phone .. '","country_code":86,"state":4}')
+
+	local captcha_id     = tostring(luci.http.formvalue("captcha_id") or "")
+	local captcha_output = tostring(luci.http.formvalue("captcha_output") or "")
+	local gen_time       = tostring(luci.http.formvalue("gen_time") or "")
+	local lot_number     = tostring(luci.http.formvalue("lot_number") or "")
+	local pass_token     = tostring(luci.http.formvalue("pass_token") or "")
+	-- 极验 v4 前端初始化时由雷神下发的业务状态，官方网页会原样回传；默认 1
+	local server_status  = tonumber(luci.http.formvalue("server_status") or "") or 1
+
+	if captcha_id == "" or captcha_output == "" or gen_time == "" or lot_number == "" or pass_token == "" then
+		lg_json('{"code":-2,"msg":"请先完成图形验证"}')
+		return
+	end
+
+	-- 之前一版只发了 mobile_num，漏了 phone。
+	-- 雷神 /tools/smscode 同时要 phone（发短信）和 mobile_num（账号），
+	-- 官方网页端还会带 server_status。这里两种手机号字段都带上。
+	local body = '{"phone":"' .. lg_jesc(phone) .. '",'
+		.. '"mobile_num":"' .. lg_jesc(phone) .. '",'
+		.. '"country_code":86,"state":4,'
+		.. '"smscode":"","refer_code":"","password":"",'
+		.. '"captcha_id":"' .. lg_jesc(captcha_id) .. '",'
+		.. '"captcha_output":"' .. lg_jesc(captcha_output) .. '",'
+		.. '"gen_time":"' .. lg_jesc(gen_time) .. '",'
+		.. '"lot_number":"' .. lg_jesc(lot_number) .. '",'
+		.. '"pass_token":"' .. lg_jesc(pass_token) .. '",'
+		.. '"server_status":' .. tostring(server_status) .. '}'
+
+	local out = lg_api("/tools/smscode", body)
 	local skey = out:match('"smscode_key"%s*:%s*"([^"]+)"')
 	if skey and skey ~= "" then
-		lg_json('{"code":0,"smscode_key":"' .. skey .. '","msg":"验证码已发送，请查收短信"}')
+		lg_json('{"code":0,"smscode_key":"' .. lg_jesc(skey) .. '","msg":"验证码已发送，请查收短信"}')
 	else
-		local m = out:match('"msg"%s*:%s*"([^"]*)"') or "验证码发送失败"
-		lg_json('{"code":-1,"msg":"' .. lg_jesc(m) .. '"}')
+		local m = out:match('"msg"%s*:%s*"([^"]*)"') or "验证码发送失败（雷神接口无响应或返回异常）"
+		local uc = out:match('"code"%s*:%s*(%-?%d+)') or ""
+		-- 失败时把雷神原始响应（截断）一并带回 LuCI，便于在浏览器 Network -> Response 里核对。
+		-- 只回传雷神的响应；不会回传 captcha_output / pass_token 等前端凭据。
+		local raw = tostring(out or ""):gsub("^%s+", ""):sub(1, 600)
+		lg_json('{"code":-1,"msg":"' .. lg_jesc(m) .. '","upstream_code":"' .. lg_jesc(uc) .. '","upstream_raw":"' .. lg_jesc(raw) .. '"}')
 	end
 end
 
